@@ -127,18 +127,19 @@ def substitutes(word, kv, cache):
     return cache[word]
 
 
-def attack(model, text, kv, cache, budget):
+def attack(model, text, kv, cache, budget, return_text=False):
     """Greedy importance-ranked synonym attack (TextFooler family), stopping once the prediction flips.
 
-    Returns (substitutions used, or None if it failed, queries). The attack queries the model, unlike
-    organic evasion, and is restricted to the same budget.
+    Returns (substitutions used, or None if it failed, queries), plus the final text when return_text is set.
+    The attack queries the model, unlike organic evasion, and is restricted to the same budget.
     """
+    done = lambda used, queries: (used, queries, " ".join(tokens)) if return_text else (used, queries)
     tokens = text.split()
     limit = max(1, int(budget * len(tokens)))
     base = model.predict([text])[0]
     queries = 1
     if base < 0.5:
-        return 0, queries
+        return done(0, queries)
     variants = [" ".join(tokens[:i] + tokens[i + 1:]) for i in range(len(tokens))]
     drops = base - model.predict(variants)
     queries += len(variants)
@@ -158,8 +159,8 @@ def attack(model, text, kv, cache, budget):
             current = probs[best]
             used += 1
         if current < 0.5:
-            return used, queries
-    return None, queries
+            return done(used, queries)
+    return done(None, queries)
 
 
 def evaluate(model, data, salience):
