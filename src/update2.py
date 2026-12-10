@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 import pipeline as P
-from run_experiments import STRATEGIES, Classifier, attack, load_vectors
+from run_experiments import STRATEGIES, Classifier, attack, free_memory, load_vectors
 
 ADV_DIR = os.path.join(P.DATA, "adv")
 N_BOOT = 2000
@@ -161,6 +161,7 @@ def main():
            "clean_detected": flagged(model, [t for t, l in zip(texts, y) if l == 1]).tolist()}
     ranks = {"ranked": salience, "random": random_salience(data["train"][0], args.seed)}
     res["symmetric"] = symmetric(model, texts, y, salience, ranks)
+    free_memory()
     res["attack"] = attack_all(model, texts, y, args.task, args.seed, save=not args.smoke)
     org, ml = res["symmetric"]["mix@0.2/ranked"]["detected"], res["attack"]["0.2"]["survive"]
     res["organic_minus_ml_recall@0.2"] = {"diff": float(np.mean(org) - np.mean(ml)), "ci95": paired_ci(org, ml, args.seed)}

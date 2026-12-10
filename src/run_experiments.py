@@ -26,6 +26,15 @@ STRATEGIES = ("leet_light", "leet_heavy", "homoglyph", "spacing", "repeat", "alg
 NEIGHBORS, MIN_SIM, VOCAB = 15, 0.6, 200000
 
 
+def free_memory():
+    """Hand cached GPU memory back to the system. On a 16 GB Mac the MPS cache otherwise stays reserved after
+    training and pushes the next phase into swap (one attack phase took 20 h instead of 2 min). Results are unchanged."""
+    import gc
+    gc.collect()
+    if DEVICE == "mps":
+        torch.mps.empty_cache()
+
+
 class Classifier:
     """A fine-tuned transformer with a predict() that returns P(hateful)."""
 
@@ -46,6 +55,7 @@ class Classifier:
         for i in range(0, len(texts), batch):
             logits = self.net(**self.encode([texts[j] for j in order[i:i + batch]])).logits
             out.append(torch.softmax(logits, -1)[:, 1].cpu().numpy())
+        free_memory()
         probs = np.zeros(len(texts))
         if len(texts):
             probs[order] = np.concatenate(out)
@@ -69,11 +79,14 @@ class Classifier:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.net.parameters(), 1.0)
                 opt.step(); sched.step(); opt.zero_grad()
+            free_memory()
             score = P.metrics(val[1], self.predict(val[0]))["f1"]
             print(f"  epoch {epoch}: val F1 {score:.4f}", flush=True)
             if score > best:
                 best, best_state = score, {k: v.cpu().clone() for k, v in self.net.state_dict().items()}
         self.net.load_state_dict(best_state)
+        del opt, sched, best_state
+        free_memory()
         return best
 
 
