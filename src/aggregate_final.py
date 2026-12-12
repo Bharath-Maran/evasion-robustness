@@ -2,7 +2,7 @@
 
 Usage: python src/aggregate_final.py <tex_dir>
 
-Differences from the Update 2 tables: the best value in each column is bolded within each task block, every
+Differences from the Update 2 tables: within each task block, the value that is best for the detector is bolded, every
 row of the symmetric table also gets the both-classes-disguised F1 (the one number that flagging all disguised
 text cannot improve), ASR is reported at the main budget (0.2), and RoBERTa cells show the mean over seeds with
 the standard deviation as a subscript once more than one seed has finished.
@@ -21,8 +21,8 @@ from aggregate_u2 import STRATEGIES, fpr_from, hatecheck_groups, load
 from update2 import paired_ci
 
 MIX = "mix@0.2/ranked"
-SHORT = {"leet_light": "Leet-L", "leet_heavy": "Leet-H", "homoglyph": "Homog.", "spacing": "Space",
-         "repeat": "Repeat", "algospeak": "Algo$^\\dagger$", "mix": "Mix"}
+SHORT = {"leet_light": "Leet-L", "leet_heavy": "Leet-H", "homoglyph": "Homoglyph", "spacing": "Separator",
+         "repeat": "Repeat", "algospeak": "Algospeak$^\\dagger$", "mix": "Mix"}
 
 
 def f1_from(recall, fpr, n_hate, n_benign):
@@ -104,14 +104,14 @@ def main(tex_dir):
                 n_b = rows[0]["n_eval"] - rows[0]["n_hateful"]
                 block.append([lab, name, Cell([r["clean"]["f1"] for r in rows]), Cell([r["clean"]["recall"] for r in rows]),
                               Cell([fpr_from(r["clean"], r["n_hateful"], n_b) for r in rows])])
-        for name, rows in (("RoBERTa", rob), ("RoBERTa+M2b", m2b)):
+        for name, rows in (("RoBERTa", rob), ("+M2b", m2b)):
             if rows:
                 block.append([lab, name, Cell([r["clean"]["f1"] for r in rows]), Cell([r["clean"]["recall"] for r in rows]),
                               Cell([r["fpr_clean"] for r in rows])])
         if task in llm:
             L = llm[task]
             block.append([lab, "Qwen2.5-1.5B", Cell(L["clean"]["f1"]), Cell(L["clean"]["recall"]), Cell(L["fpr_clean"])])
-        mark_best(block, 2); mark_best(block, 3); mark_best(block, 4, higher=False)
+        mark_best(block, 2)  # F1 only: the best recall or FPR alone often belongs to a degenerate classifier
         clean_b.append(block)
 
         # ---- symmetric: clean R/FPR, mix R/FPR/F1, mix+M1 R/FPR/F1
@@ -130,11 +130,11 @@ def main(tex_dir):
         bc = os.path.join(P.RESULTS, f"benign_check__{task}__s0__aug.json")
         if aug1 and os.path.exists(bc):
             a, c = aug1[0], json.load(open(bc))
-            block.append(sym_row("+M2 (hateful only)", [a["clean"]["recall"]], [c["fpr_clean"]],
+            block.append(sym_row("+M2", [a["clean"]["recall"]], [c["fpr_clean"]],
                                  [a["organic"]["mix@0.2"]["recall"]], [c["strategies"]["mix"]["fpr"]],
                                  [a["organic"]["mix@0.2"]["normalized"]["recall"]], [c["strategies"]["mix"]["fpr_normalized"]]))
         if m2b:
-            block.append(sym_row("+M2b (both classes)", [r["clean"]["recall"] for r in m2b], [r["fpr_clean"] for r in m2b],
+            block.append(sym_row("+M2b", [r["clean"]["recall"] for r in m2b], [r["fpr_clean"] for r in m2b],
                                  g(m2b, "recall"), g(m2b, "fpr"), g(m2b, "recall_m1"), g(m2b, "fpr_m1"),
                                  f1m=[r["symmetric"][MIX]["both_classes"]["f1"] for r in m2b]))
         if task in llm:
@@ -142,9 +142,7 @@ def main(tex_dir):
             block.append(sym_row("Qwen2.5-1.5B", [llm[task]["clean"]["recall"]], [llm[task]["fpr_clean"]],
                                  [s["recall"]], [s["fpr"]], [s["recall_m1"]], [s["fpr_m1"]]))
         for col in (6, 9):
-            mark_best(block, col)
-        for col in (5, 8):
-            mark_best(block, col, higher=False)
+            mark_best(block, col)  # F1± is the only column that flagging all disguised text cannot improve
         sym_b.append(block)
 
         # ---- RQ1
@@ -158,7 +156,6 @@ def main(tex_dir):
             d = np.mean(org) - np.mean(ml)
             sig = lambda x: f"{x:+.2f}".replace("-", "$-$")
             o, m = Cell([r["symmetric"][MIX]["recall"] for r in rows]), Cell([r["attack"]["0.2"]["recall"] for r in rows])
-            (m if m.v < o.v else o).bold = True  # the stronger evader leaves less recall
             block.append([lab, name, o, Cell([r["symmetric"]["mix@0.2/random"]["recall"] for r in rows]), m,
                           f"{sig(d)} [{sig(ci[0])}, {sig(ci[1])}]",
                           Cell([r["attack"]["0.2"]["attack_success"] for r in rows]),
@@ -172,6 +169,9 @@ def main(tex_dir):
             facts[f"{task}/{name}/clean_full_test_f1"] = [r["clean_full_test"]["f1"] for r in rows]
             facts[f"{task}/{name}/algospeak"] = [r["symmetric"]["algospeak@0.2/ranked"]["recall"] for r in rows]
             facts[f"{task}/{name}/seeds"] = [r["seed"] for r in rows]
+        # Only the attack columns: organic recall is inflated by the disguise shortcut (see the symmetric table)
+        mark_best(block, 4)  # more recall left after the ML attack
+        mark_best(block, 6, higher=False)  # lower attack success
         rq1_b.append(block)
 
         # ---- per transform (RoBERTa, M2b, Qwen): recall/FPR, most damaging transform in bold
@@ -185,17 +185,16 @@ def main(tex_dir):
                     cells.append((rr, ff))
                 block.append((lab, name, cells))
         if task in llm:
-            block.append((lab, "Qwen", [(llm[task]["symmetric"][f"{s}@0.2"]["recall"], llm[task]["symmetric"][f"{s}@0.2"]["fpr"])
+            block.append((lab, "Qwen2.5-1.5B", [(llm[task]["symmetric"][f"{s}@0.2"]["recall"], llm[task]["symmetric"][f"{s}@0.2"]["fpr"])
                                         for s in STRATEGIES]))
+        # bold, per transform, the model with the best both-classes F1 (recall alone rewards flagging disguise)
+        best = [max(round(f1_from(*b[2][i], nh, nb), 3) for b in block) for i in range(len(STRATEGIES))]
         rendered = []
         for lab_, name, cells in block:
-            low = min(c[0] for c in cells[:-1])  # exclude mix when choosing the most damaging single transform
             row = [lab_, name]
             for i, (rr, ff) in enumerate(cells):
-                r_s = f"{rr:.2f}"
-                if i < len(cells) - 1 and round(rr, 2) == round(low, 2):
-                    r_s = f"\\textbf{{{r_s}}}"
-                row.append(f"{r_s}/{ff:.2f}")
+                c = f"{rr:.2f}\\,/\\,{ff:.2f}"
+                row.append(f"\\textbf{{{c}}}" if round(f1_from(rr, ff, nh, nb), 3) == best[i] else c)
             rendered.append(row)
         strat_b.append(rendered)
 
@@ -210,29 +209,39 @@ def main(tex_dir):
         hc_b.append(block)
 
         # ---- ML recall by budget, and transfer to the LLM
+        block = []
         for name, rows in (("RoBERTa", rob), ("+M2b", m2b)):
             if rows:
-                budget_b.append([lab, name] + [Cell([r["attack"][str(b)]["recall"] for r in rows]) for b in P.BUDGETS]
+                block.append([lab, name] + [Cell([r["attack"][str(b)]["recall"] for r in rows]) for b in P.BUDGETS]
                                 + [Cell([r["attack"][str(b)]["attack_success"] for r in rows]) for b in P.BUDGETS])
+        nbud = len(P.BUDGETS)
+        for col in range(2, 2 + nbud):
+            mark_best(block, col)  # more recall left after the attack
+        for col in range(2 + nbud, 2 + 2 * nbud):
+            mark_best(block, col, higher=False)  # lower attack success
+        budget_b.append(block)
         if task in llm and llm[task].get("transfer"):
             facts[f"{task}/transfer"] = llm[task]["transfer"]
 
     os.makedirs(tex_dir, exist_ok=True)
-    render(f"{tex_dir}/clean.tex", "llrrr", [r"Task & Model & $F_1$ & Recall & FPR \\"], clean_b)
+    render(f"{tex_dir}/clean.tex", "llrrr", [r"Task & Model & $F_1$ & $R$ & FPR \\"], clean_b)
     render(f"{tex_dir}/symmetric.tex", "ll" + "r" * 8,
            [r" & & \multicolumn{2}{c}{Clean} & \multicolumn{3}{c}{Mix} & \multicolumn{3}{c}{Mix + M1} \\",
             r"\cmidrule(lr){3-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}",
-            r"Task & Model & R & FPR & R & FPR & $F_1^{\pm}$ & R & FPR & $F_1^{\pm}$ \\"], sym_b)
+            r"Task & Model & $R$ & FPR & $R$ & FPR & $F_1^{\pm}$ & $R$ & FPR & $F_1^{\pm}$ \\"], sym_b)
     render(f"{tex_dir}/rq1.tex", "llrrrcrrr",
-           [r"Task & Model & Org. & Rand. & ML & Org.\,$-$\,ML [95\% CI] & ASR & $\bar{q}$ & M1 \\"], rq1_b)
+           [r"Task & Model & $R$(Org.) & $R$(Rand.) & $R_{\mathrm{ML}}$ & $\Delta$ [95\% CI] & ASR & $\bar{q}$ & M1 \\"], rq1_b)
     render(f"{tex_dir}/strategy.tex", "ll" + "r" * 7,
            ["Task & Model & " + " & ".join(SHORT[s] for s in STRATEGIES) + r" \\"], strat_b)
-    render(f"{tex_dir}/hatecheck.tex", "llrrrr", [r"Trained on & Model & Hateful & Spelling & +M1 & Non-hateful \\"], hc_b)
+    render(f"{tex_dir}/hatecheck.tex", "llrrrr",
+           [r" & & & \multicolumn{2}{c}{Spelling} & \\",
+            r"\cmidrule(lr){4-5}",
+            r"Trained on & Model & Hateful & Raw & +M1 & Non-hate \\"], hc_b)
     render(f"{tex_dir}/budget.tex", "ll" + "r" * 6,
-           [r" & & \multicolumn{3}{c}{ML recall} & \multicolumn{3}{c}{ASR} \\",
+           [r" & & \multicolumn{3}{c}{$R_{\mathrm{ML}}$} & \multicolumn{3}{c}{ASR} \\",
             r"\cmidrule(lr){3-5}\cmidrule(lr){6-8}",
             "Task & Model & " + " & ".join(f"$\\beta{{=}}{b}$" for b in P.BUDGETS) * 1 + " & "
-            + " & ".join(f"$\\beta{{=}}{b}$" for b in P.BUDGETS) + r" \\"], [budget_b])
+            + " & ".join(f"$\\beta{{=}}{b}$" for b in P.BUDGETS) + r" \\"], budget_b)
     # Budget curves for a pgfplots figure: ML recall at each budget, with organic mix at 0.2 as a single mark.
     styles = {"hatexplain": "c0", "dyna_exp": "c1", "dyna_imp": "c2"}
     plot = []
