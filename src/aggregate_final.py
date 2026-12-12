@@ -40,12 +40,15 @@ class Cell:
         self.sd = float(np.std(vals)) if sd and len(vals) > 1 else None
         self.bold = False
 
-    def tex(self):
+    def tex(self, pad=False):
+        """`pad` adds an invisible \\sd so a single-seed value lines up with the seed-averaged ones in its column."""
         if self.v is None:
             return "--"
         s = f"{self.v:.2f}"
         s = f"\\textbf{{{s}}}" if self.bold else s
-        return s + (f"\\sd{{{self.sd:.2f}}}" if self.sd is not None else "")
+        if self.sd is not None:
+            return s + f"\\sd{{{self.sd:.2f}}}"
+        return s + (r"\nosd" if pad else "")
 
 
 def mark_best(rows, col, higher=True):
@@ -62,10 +65,13 @@ def mark_best(rows, col, higher=True):
 def render(path, spec, header_lines, blocks):
     """Write a booktabs tabular; `blocks` are lists of rows separated by \\midrule."""
     out = [r"\begin{tabular}{@{}" + spec + r"@{}}", r"\toprule"] + header_lines + [r"\midrule"]
+    rows = [r for block in blocks for r in block]
+    has_sd = {j for r in rows for j, c in enumerate(r) if isinstance(c, Cell) and c.sd is not None}
     for i, block in enumerate(blocks):
         if i:
             out.append(r"\midrule")
-        out += [" & ".join(c.tex() if isinstance(c, Cell) else c for c in r) + r" \\" for r in block]
+        out += [" & ".join(c.tex(j in has_sd) if isinstance(c, Cell) else c for j, c in enumerate(r)) + r" \\"
+                for r in block]
     out += [r"\bottomrule", r"\end{tabular}"]
     open(path, "w").write("\n".join(out) + "\n")
 
